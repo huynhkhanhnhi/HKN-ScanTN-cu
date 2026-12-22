@@ -1,0 +1,89 @@
+name: Build & Release HKN-ScanTN.msi
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Số phiên bản phát hành (ví dụ: 3.0.0)'
+        required: true
+        default: '3.0.0'
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-msi:
+    name: Đóng gói HKN-ScanTN.msi (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - name: Tải mã nguồn kho GitHub
+        uses: actions/checkout@v4
+
+      - name: Xác định số phiên bản
+        id: ver
+        shell: pwsh
+        run: |
+          if ("${{ github.ref }}" -like "refs/tags/v*") {
+            $tag = "${{ github.ref_name }}"
+            $num = $tag.TrimStart("v")
+          } else {
+            $num = "${{ inputs.version }}".TrimStart("v")
+            $tag = "v$num"
+          }
+          echo "tag=$tag" >> $env:GITHUB_OUTPUT
+          echo "num=$num" >> $env:GITHUB_OUTPUT
+
+      - name: Đồng bộ số phiên bản vào tauri.conf.json
+        shell: pwsh
+        run: |
+          $num = "${{ steps.ver.outputs.num }}"
+          if ($num -match '^\d+\.\d+\.\d+$') {
+            $confPath = "src-tauri/tauri.conf.json"
+            $json = Get-Content $confPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            $json.version = $num
+            $json | ConvertTo-Json -Depth 10 | Set-Content $confPath -Encoding UTF8
+          }
+
+      - name: Cài đặt Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Cài đặt Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cài đặt thư viện Tauri CLI
+        run: npm install
+
+      - name: Biên dịch và đóng gói tệp MSI
+        run: npx tauri build --bundles msi
+
+      - name: Đổi tên tệp cài đặt thành HKN-ScanTN.msi
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem -Path "src-tauri/target/release/bundle/msi" -Filter "*.msi" | Select-Object -First 1
+          if (-not $msi) { throw "Không tìm thấy tệp .msi" }
+          Copy-Item -Path $msi.FullName -Destination "HKN-ScanTN.msi" -Force
+
+      - name: Lưu trữ Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: HKN-ScanTN-Windows-MSI
+          path: HKN-ScanTN.msi
+
+      - name: Phát hành tự động lên GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: Phiên bản ${{ steps.ver.outputs.tag }} - HKN-ScanTN
+          body: |
+            ## HKN-ScanTN ${{ steps.ver.outputs.tag }} — Phần mềm Quét & Chấm thi Trắc nghiệm
+            **Tác giả:** Huỳnh Khánh Nhi
+
+            ### Tải cài đặt trực tiếp cho Windows 10/11:
+            - Nhấn tải tệp **`HKN-ScanTN.msi`** ở mục **Assets** bên dưới và mở để cài đặt.
+            - Hoặc mở bản Web / PWA trực tuyến tại: https://huynhkhanhnhi.github.io/HKN-ScanTN/
+          files: HKN-ScanTN.msi
